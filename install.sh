@@ -187,19 +187,21 @@ fi
 # --- 2. dependencies ----------------------------------------------------------
 if ! command -v python3 >/dev/null 2>&1; then
   info "installing python3"
-  apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 python3-venv python3-pip curl tar openssh-client
+  apt-get update -qq </dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 python3-venv python3-pip curl tar openssh-client </dev/null
 fi
 if ! python3 -c 'import venv' >/dev/null 2>&1; then
   info "installing python3-venv"
-  apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv
+  apt-get update -qq </dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv </dev/null
 fi
-command -v curl >/dev/null 2>&1 || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl; }
-command -v tar >/dev/null 2>&1 || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tar; }
+command -v curl >/dev/null 2>&1 || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl </dev/null; }
+command -v tar >/dev/null 2>&1 || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tar </dev/null; }
 
 # --- 3. fetch source ------------------------------------------------------------
-SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# When the script is piped into bash, BASH_SOURCE is unset; fall back to $0.
+SELF="${BASH_SOURCE[0]:-$0}"
+SRC_DIR="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd || pwd)"
 CLEANUP_TMP=""
 if [ -f "$SRC_DIR/bot/main.py" ] && [ -f "$SRC_DIR/requirements.txt" ]; then
   SRC="$SRC_DIR"
@@ -232,7 +234,7 @@ info "creating virtualenv and installing dependencies"
 if [ ! -x "$INSTALL_DIR/.venv/bin/python" ]; then
   python3 -m venv "$INSTALL_DIR/.venv"
 fi
-"$INSTALL_DIR/.venv/bin/pip" install --quiet --disable-pip-version-check -r "$INSTALL_DIR/requirements.txt"
+"$INSTALL_DIR/.venv/bin/pip" install --quiet --disable-pip-version-check -r "$INSTALL_DIR/requirements.txt" </dev/null
 
 # --- 5. local SSH key (bot connects to this server over SSH) ------------------------
 NO_LOCAL_KEY="${NO_LOCAL_KEY:-0}"
@@ -307,7 +309,9 @@ else
   SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -p "$SSH_PORT")
 fi
 if command -v ssh >/dev/null 2>&1; then
-  if ! ssh "${SSH_OPTS[@]}" "$SSH_USER@$SSH_HOST" "true" >/dev/null 2>&1; then
+  # -n is important: when this installer is piped into bash, stdin is the rest
+  # of the script and ssh must never read from it.
+  if ! ssh -n "${SSH_OPTS[@]}" "$SSH_USER@$SSH_HOST" "true" >/dev/null 2>&1; then
     echo "WARNING: SSH connection test failed; the bot may not be able to reach the server." >&2
     echo "         Check SSH key/password, port and that sshd allows root login." >&2
   else
