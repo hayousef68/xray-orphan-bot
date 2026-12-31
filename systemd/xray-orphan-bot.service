@@ -1,0 +1,16 @@
+[Unit]
+Description=Xray Orphan Bot (Telegram -> SSH)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/xray-orphan-bot
+ExecStart=/opt/xray-orphan-bot/.venv/bin/python -m bot.main --config /etc/xray-orphan-bot/config.env
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
