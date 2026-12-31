@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # One-line installer for Xray Orphan Bot.
 #
-#   curl -fsSL https://raw.githubusercontent.com/hayousef68/xray-orphan-bot/main/install.sh \
-#     | sudo bash -s -- --token '123456:ABC...' --admin 123456789
+#   curl -fsSL https://raw.githubusercontent.com/hayousef68/xray-orphan-bot/main/install.sh | sudo bash
 #
+# The installer asks step by step for the Telegram bot token and the numeric
+# admin id, validates the token with Telegram, saves everything to
+# /etc/xray-orphan-bot/config.env and starts the service.
+# For unattended installs pass --token and --admin (or env BOT_TOKEN/ADMIN_IDS).
 # Re-running the installer updates the code and keeps the existing config
 # unless new values are passed.
 
@@ -34,7 +37,12 @@ info() { echo "==> $*"; }
 
 usage() {
   cat <<'EOF'
-Usage: install.sh [options]
+Run without arguments for the interactive install (asks for the bot token and
+admin id step by step, validates the token and saves everything automatically):
+
+  curl -fsSL https://raw.githubusercontent.com/hayousef68/xray-orphan-bot/main/install.sh | sudo bash
+
+Options (for unattended installs):
 
   --token <token>     Telegram bot token from @BotFather
   --admin <ids>       Comma-separated numeric Telegram user ids allowed to use the bot
@@ -68,16 +76,113 @@ done
 
 [ "$(id -u)" -eq 0 ] || die "this installer must run as root (use sudo)"
 
-# --- 1. validate / decide credentials ---------------------------------------
+# --- 1. credentials: flags/env, existing config, or interactive prompt ------------
+can_prompt() {
+  [ -e /dev/tty ] && ( : </dev/tty ) 2>/dev/null && ( : >/dev/tty ) 2>/dev/null
+}
+
+ask() {
+  # ask VAR "prompt" [silent]
+  local __var="$1" __prompt="$2" __silent="${3:-}"
+  local __val=""
+  if [ "$__silent" = "silent" ]; then
+    IFS= read -rs -p "$__prompt" __val < /dev/tty || return 1
+    printf '\n' > /dev/tty
+  else
+    IFS= read -r -p "$__prompt" __val < /dev/tty || return 1
+  fi
+  printf -v "$__var" '%s' "$__val"
+}
+
+telegram_bot_username() {
+  # prints the bot username when the token is valid, empty otherwise
+  python3 - "$1" <<'PY' 2>/dev/null || true
+import json, sys, urllib.request
+token = sys.argv[1]
+try:
+    with urllib.request.urlopen("https://api.telegram.org/bot%s/getMe" % token, timeout=15) as resp:
+        data = json.loads(resp.read().decode("utf-8", "replace"))
+    if data.get("ok"):
+        print((data.get("result") or {}).get("username", ""))
+except Exception:
+    pass
+PY
+}
+
+send_test_message() {
+  python3 - "$1" "$2" <<'PY' 2>/dev/null
+import json, sys, urllib.parse, urllib.request
+token, chat = sys.argv[1], sys.argv[2]
+payload = urllib.parse.urlencode({
+    "chat_id": chat,
+    "text": "✅ ربات Xray Orphan Bot نصب و فعال شد.\nبرای شروع /start را بفرست.",
+}).encode("utf-8")
+try:
+    req = urllib.request.Request("https://api.telegram.org/bot%s/sendMessage" % token, data=payload)
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        body = json.loads(resp.read().decode("utf-8", "replace"))
+    sys.exit(0 if body.get("ok") else 1)
+except Exception:
+    sys.exit(1)
+PY
+}
+
 if [ -f "$CONFIG_FILE" ]; then
   # keep existing values when re-running without arguments
   if [ -z "$BOT_TOKEN" ]; then BOT_TOKEN="$(grep -E '^BOT_TOKEN=' "$CONFIG_FILE" | head -1 | cut -d= -f2- || true)"; fi
   if [ -z "$ADMIN_IDS" ]; then ADMIN_IDS="$(grep -E '^ADMIN_IDS=' "$CONFIG_FILE" | head -1 | cut -d= -f2- || true)"; fi
 fi
-[ -n "$BOT_TOKEN" ] || die "BOT_TOKEN is required (pass --token or set BOT_TOKEN)"
-case "$BOT_TOKEN" in *:* ) ;; *) die "BOT_TOKEN does not look like a Telegram bot token" ;; esac
-[ -n "$ADMIN_IDS" ] || die "ADMIN_IDS is required (pass --admin <numeric telegram id>)"
-echo "$ADMIN_IDS" | grep -qE '^[0-9]+([,; ][0-9]+)*$' || die "ADMIN_IDS must be numeric ids separated by commas"
+
+TOKEN_RE='^[0-9]{5,}:[A-Za-z0-9_-]{20,}$'
+
+if [ -z "$BOT_TOKEN" ]; then
+  can_prompt || die "BOT_TOKEN is required in non-interactive mode (pass --token or set BOT_TOKEN)"
+  echo
+  info "گام ۱ از ۲ — توکن ربات تلگرام"
+  echo "  توکن را از @BotFather در تلگرام بگیر (فرمت: 123456789:AA...)." > /dev/tty
+  tries=0
+  while true; do
+    ask BOT_TOKEN "  توکن ربات: " || die "aborted by user"
+    BOT_TOKEN="$(printf '%s' "$BOT_TOKEN" | tr -d '[:space:]')"
+    if ! printf '%s' "$BOT_TOKEN" | grep -qE "$TOKEN_RE"; then
+      echo "  ⚠️ فرمت توکن درست نیست؛ دوباره وارد کن." >&2
+      tries=$((tries + 1))
+      [ "$tries" -ge 3 ] && die "too many invalid token attempts"
+      continue
+    fi
+    BOT_USERNAME="$(telegram_bot_username "$BOT_TOKEN")"
+    if [ -n "$BOT_USERNAME" ]; then
+      info "توکن معتبر است — ربات: @${BOT_USERNAME}"
+      break
+    fi
+    echo "  ⚠️ تلگرام این توکن را نپذیرفت (getMe ناموفق). دوباره وارد کن یا Ctrl+C بزن." >&2
+    tries=$((tries + 1))
+    [ "$tries" -ge 3 ] && die "too many invalid token attempts"
+  done
+fi
+printf '%s' "$BOT_TOKEN" | grep -qE "$TOKEN_RE" || die "BOT_TOKEN does not look like a Telegram bot token"
+
+if [ -z "$ADMIN_IDS" ]; then
+  can_prompt || die "ADMIN_IDS is required in non-interactive mode (pass --admin <numeric telegram id>)"
+  echo
+  info "گام ۲ از ۲ — آی‌دی عددی تلگرام (Admin)"
+  echo "  برای گرفتن آی‌دی عددی خودت، در تلگرام به @userinfobot پیام بده." > /dev/tty
+  tries=0
+  while true; do
+    ask ADMIN_IDS "  آی‌دی عددی تلگرام (چند نفر: با کاما جدا کن): " || die "aborted by user"
+    ADMIN_IDS="$(printf '%s' "$ADMIN_IDS" | tr -d '[:space:]' | tr ';' ',')"
+    if printf '%s' "$ADMIN_IDS" | grep -qE '^[0-9]+(,[0-9]+)*$'; then
+      break
+    fi
+    echo "  ⚠️ فقط عدد مجاز است (مثلاً 123456789 یا 111,222)." >&2
+    tries=$((tries + 1))
+    [ "$tries" -ge 3 ] && die "too many invalid admin id attempts"
+  done
+fi
+printf '%s' "$ADMIN_IDS" | grep -qE '^[0-9]+([,; ][0-9]+)*$' || die "ADMIN_IDS must be numeric ids separated by commas"
+if [ -z "${BOT_USERNAME:-}" ]; then
+  BOT_USERNAME="$(telegram_bot_username "$BOT_TOKEN" || true)"
+fi
 
 # --- 2. dependencies ----------------------------------------------------------
 if ! command -v python3 >/dev/null 2>&1; then
@@ -234,7 +339,7 @@ EOF
 systemctl daemon-reload
 systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
 systemctl restart "$SERVICE_NAME"
-sleep 2
+sleep 3
 if systemctl is-active --quiet "$SERVICE_NAME"; then
   info "service is running"
 else
@@ -243,15 +348,30 @@ else
   exit 1
 fi
 
+# --- 9. notify the admin on Telegram (best effort) -------------------------------------
+FIRST_ADMIN="${ADMIN_IDS%%,*}"
+FIRST_ADMIN="$(printf '%s' "$FIRST_ADMIN" | tr -d ' ;')"
+if send_test_message "$BOT_TOKEN" "$FIRST_ADMIN"; then
+  info "پیام تست در تلگرام برای admin ارسال شد ✅"
+  MSG_HINT="پیام تأیید به تلگرامت ارسال شد؛ همان‌جا /start را بزن و «🔍 اسکن سرور» را انتخاب کن."
+else
+  echo "WARNING: test message was not delivered (probably you have not started the bot yet)." >&2
+  MSG_HINT="در تلگرام ربات را باز کن، /start بزن و «🔍 اسکن سرور» را انتخاب کن."
+fi
+
+BOT_LABEL="${BOT_USERNAME:+@$BOT_USERNAME}"
+[ -n "$BOT_LABEL" ] || BOT_LABEL="your bot"
 cat <<EOF
 
-  Xray Orphan Bot installed successfully.
+  ✅ Xray Orphan Bot installed successfully.
 
+  Bot     : $BOT_LABEL
+  Admins  : $ADMIN_IDS
   Service : $SERVICE_NAME (systemd, enabled)
-  Config  : $CONFIG_FILE
+  Config  : $CONFIG_FILE (saved automatically, mode 600)
   Logs    : journalctl -u $SERVICE_NAME -f
   Update  : re-run this installer
   Remove  : bash $INSTALL_DIR/uninstall.sh
 
-  Open Telegram, send /start to your bot and press "اسکن سرور".
+  $MSG_HINT
 EOF
