@@ -60,6 +60,16 @@ curl -fsSL https://raw.githubusercontent.com/hayousef68/xray-orphan-bot/main/ins
 
 بعد از نصب کافی است در تلگرام `/start` بدهی و همهٔ کارها (اسکن، دیدن وضعیت، حذف نود یتیم) را از داخل ربات انجام بدهی.
 
+### 🔄 به‌روزرسانی (اعمال تغییرات جدید)
+
+هر وقت کد روی گیت‌هاب به‌روز شد، کافی است روی سرور این یک خط را بزنی:
+
+```bash
+curl -fsSL "https://raw.githubusercontent.com/hayousef68/xray-orphan-bot/main/update.sh" | sudo bash
+```
+
+این اسکریپت نسخهٔ تازهٔ `install.sh` را با cache-buster از گیت‌هاب می‌گیرد و اجرا می‌کند: کد جدید در `/opt/xray-orphan-bot` جایگزین می‌شود، تنظیمات قبلی در `/etc/xray-orphan-bot/config.env` دست‌نخورده می‌ماند و سرویس systemd ری‌استارت می‌شود. (همان `install.sh` را هم می‌شود مستقیم دوباره اجرا کرد.)
+
 ### نصب بدون تعامل (اختیاری)
 
 اگر می‌خواهی اسکریپت بدون سؤال اجرا شود، توکن و admin را با فلگ یا متغیر محیطی بده:
@@ -127,8 +137,8 @@ journalctl -u xray-orphan-bot -f          # لاگ زنده
 systemctl restart xray-orphan-bot         # ری‌استارت
 cat /etc/xray-orphan-bot/config.env       # تنظیمات (محرمانه)
 
-# به‌روزرسانی: کافی است نصب‌کننده را دوباره اجرا کنی (تنظیمات قبلی حفظ می‌شود)
-curl -fsSL https://raw.githubusercontent.com/hayousef68/xray-orphan-bot/main/install.sh | sudo bash
+# به‌روزرسانی (تنظیمات قبلی حفظ می‌شود)
+curl -fsSL "https://raw.githubusercontent.com/hayousef68/xray-orphan-bot/main/update.sh" | sudo bash
 
 # حذف
 bash /opt/xray-orphan-bot/uninstall.sh           # کد و سرویس حذف، تنظیمات می‌ماند
@@ -178,6 +188,7 @@ xray-orphan-bot/
 ├── tests/                 # تست‌های واحد و جریان ربات
 ├── systemd/               # نمونهٔ unit
 ├── install.sh             # نصب تک‌خطی
+├── update.sh              # به‌روزرسانی تک‌خطی
 ├── uninstall.sh           # حذف
 ├── requirements.txt       # paramiko
 └── LICENSE                # MIT
